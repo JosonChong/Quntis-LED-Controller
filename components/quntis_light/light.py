@@ -17,8 +17,58 @@ CONF_COLOR_TEMP_STEPS = "color_temp_steps"
 CONF_MIN_MIREDS = "min_mireds"
 CONF_MAX_MIREDS = "max_mireds"
 CONF_STEP_DELAY = "step_delay"
+CONF_RAW_COMMANDS = "raw_commands"
 
-CONFIG_SCHEMA = (
+# Order must match the QuntisRawCommand enum in quntis_control.h
+RAW_COMMANDS = {
+    "on_off": 0,
+    "brighter": 1,
+    "dimmer": 2,
+    "cooler": 3,
+    "warmer": 4,
+}
+
+
+def raw_packet(value):
+    """One captured packet as hex bytes, e.g. "31 30 C6 51 2F B0 ..." (sniffer 'Raw' line)."""
+    value = cv.string_strict(value)
+    parts = value.replace(",", " ").split()
+    try:
+        data = [int(p.removeprefix("0x").removeprefix("0X"), 16) for p in parts]
+    except ValueError as err:
+        raise cv.Invalid(f"Raw packet must be space-separated hex bytes, got '{value}'") from err
+    if not 1 <= len(data) <= 32:
+        raise cv.Invalid(f"Raw packet must have 1-32 bytes, got {len(data)}")
+    if any(b > 0xFF for b in data):
+        raise cv.Invalid(f"Raw packet contains a value larger than 0xFF: '{value}'")
+    return data
+
+
+def raw_burst(value):
+    """One button press: a list of packets, sent in order."""
+    if not isinstance(value, list):
+        raise cv.Invalid("Each burst must be a list of raw packets (one press of the button)")
+    if not value:
+        raise cv.Invalid("A burst needs at least one packet")
+    return [raw_packet(v) for v in value]
+
+
+RAW_COMMANDS_SCHEMA = cv.Schema(
+    {
+        # Each command is a list of bursts; bursts are used in rotation.
+        cv.Required(name): cv.All(cv.ensure_list(raw_burst), cv.Length(min=1, max=255))
+        for name in RAW_COMMANDS
+    }
+)
+
+
+def _require_address_or_raw(config):
+    if CONF_DEVICE_ADDRESS not in config and CONF_RAW_COMMANDS not in config:
+        raise cv.Invalid(f"Either '{CONF_DEVICE_ADDRESS}' or '{CONF_RAW_COMMANDS}' is required")
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
     light.LIGHT_SCHEMA.extend(
         {
             # esphome
@@ -43,13 +93,17 @@ CONFIG_SCHEMA = (
                 cv.ensure_list(cv.hex_uint8_t), 
                 cv.Length(min=4, max=4)
             ),
-            cv.Required(CONF_DEVICE_ADDRESS): cv.All(
+            # PRO+ remotes: the sniffed address, payloads are generated.
+            cv.Optional(CONF_DEVICE_ADDRESS): cv.All(
                 cv.ensure_list(cv.hex_uint8_t),
                 cv.Length(min=5, max=5)
             ),
+            # Other remotes: captured packets replayed byte-for-byte.
+            cv.Optional(CONF_RAW_COMMANDS): RAW_COMMANDS_SCHEMA,
         }
     )
-    .extend(cv.COMPONENT_SCHEMA)
+    .extend(cv.COMPONENT_SCHEMA),
+    _require_address_or_raw,
 )
 
 
@@ -71,8 +125,14 @@ async def to_code(config):
     cg.add(var.set_spi_mosi_pin(config[CONF_SPI_MOSI_PIN]))
     cg.add(var.set_spi_miso_pin(config[CONF_SPI_MISO_PIN]))
 
-    addr = config[CONF_DEVICE_ADDRESS]
-    cg.add(var.set_device_address(addr))
+    if CONF_DEVICE_ADDRESS in config:
+        cg.add(var.set_device_address(config[CONF_DEVICE_ADDRESS]))
+
+    if CONF_RAW_COMMANDS in config:
+        for name, cmd in RAW_COMMANDS.items():
+            for burst_index, burst in enumerate(config[CONF_RAW_COMMANDS][name]):
+                for packet in burst:
+                    cg.add(var.add_raw_packet(cmd, burst_index, packet))
 
     payload = config[CONF_DEVICE_PAYLOAD]
     cg.add(var.set_device_payload(payload))

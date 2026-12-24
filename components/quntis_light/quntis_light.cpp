@@ -38,8 +38,16 @@ namespace esphome {
             ESP_LOGCONFIG(TAG, "  CE Pin: %d", ce_pin_);
             ESP_LOGCONFIG(TAG, "  CS Pin: %d", cs_pin_);
             ESP_LOGCONFIG(TAG, "  SPI CLK: %d, MOSI: %d, MISO: %d", spi_clk_pin_, spi_mosi_pin_, spi_miso_pin_);
-            ESP_LOGCONFIG(TAG, "  Device Address: %02X:%02X:%02X:%02X:%02X", addr[0], addr[1], addr[2], addr[3], addr[4]);
-            ESP_LOGCONFIG(TAG, "  Device Payload: %02X:%02X:%02X:%02X", pl[0], pl[1], pl[2], pl[3]);
+            if (controller_.is_raw_mode()) {
+                ESP_LOGCONFIG(TAG, "  Mode: raw replay");
+                ESP_LOGCONFIG(TAG, "  Bursts: on/off=%d brighter=%d dimmer=%d cooler=%d warmer=%d",
+                              (int)controller_.raw_burst_count(RAW_ON_OFF), (int)controller_.raw_burst_count(RAW_BRIGHTER),
+                              (int)controller_.raw_burst_count(RAW_DIMMER), (int)controller_.raw_burst_count(RAW_COOLER),
+                              (int)controller_.raw_burst_count(RAW_WARMER));
+            } else {
+                ESP_LOGCONFIG(TAG, "  Device Address: %02X:%02X:%02X:%02X:%02X", addr[0], addr[1], addr[2], addr[3], addr[4]);
+                ESP_LOGCONFIG(TAG, "  Device Payload: %02X:%02X:%02X:%02X", pl[0], pl[1], pl[2], pl[3]);
+            }
             ESP_LOGCONFIG(TAG, "  Brightness Steps: %d", brightness_steps_);
             ESP_LOGCONFIG(TAG, "  Color Temp Steps: %d", color_temp_steps_);
             ESP_LOGCONFIG(TAG, "  Color Temp Range: %.0f - %.0f mireds", min_mireds_, max_mireds_);

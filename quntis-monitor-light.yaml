@@ -1,0 +1,149 @@
+# ESPHome config for this Quntis lamp (Radar model, remote address AA BB 8D 81 D2).
+# The remote uses a different protocol from the PRO+, so the component replays
+# packets captured with the sniffer (raw_commands) instead of generating them.
+# See handoff.md for how these were captured and verified.
+substitutions:
+  slug: quntis-monitor-esphome
+  name: "Quntis Monitor Light ESPHome"
+  description: quntis monitor light controller
+
+esphome:
+  name: ${slug}
+  friendly_name: ${name}
+  platformio_options:
+    board_build.cdc_on_boot: "1"
+
+esp32:
+  board: lolin_c3_mini
+  variant: esp32c3
+  framework:
+    type: arduino
+
+external_components:
+  # Local copy of this repo's component (it has raw replay support).
+  # For the Home Assistant ESPHome add-on, copy the components/ folder next to
+  # this file in /config/esphome/ (or point this at a GitHub fork instead).
+  source:
+    type: local
+    path: components
+  components: [ quntis_light ]
+
+logger:
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret esphome_encryption_key
+
+ota:
+  platform: esphome
+
+wifi:
+  # The common SuperMini tip of 8.5dB left this board unable to reach the router
+  # ("Auth Expired" at -66 dBm); full power connects. Lower it only if WiFi is unstable.
+  output_power: 20dB
+  power_save_mode: none
+  ssid: !secret esphome_wifi_ssid
+  password: !secret esphome_wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Quntis Fallback Hotspot"
+    password: !secret esphome_fallback_password
+
+captive_portal:
+
+# Live WiFi diagnostics in HA (useful when positioning the board)
+sensor:
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 10s
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+light:
+  - platform: quntis_light
+    id: quntis_light_id
+    name: "Quntis Monitor Light"
+    restore_mode: RESTORE_DEFAULT_OFF
+
+    # SPI pin configuration according to your wiring
+    ce_pin: 1
+    cs_pin: 5
+    spi_clk_pin: 2
+    spi_mosi_pin: 4
+    spi_miso_pin: 3
+
+    # Light configuration parameters
+    # TODO: count the remote presses from dimmest to brightest (and warmest to
+    # coldest) on this lamp and put the numbers here; these are the PRO+ values.
+    brightness_steps: 75
+    color_temp_steps: 30
+    min_mireds: 153       # 6500K (coldest)
+    max_mireds: 333       # 3000K (warmest for this lamp)
+    # Gap between brightness/colour steps (each replayed press takes a few ms to send)
+    step_delay: 100ms
+    
+    # Captured with arduino/Quntis Sniffer (log-all mode, 'a'). Each command is a
+    # list of presses; each press is a list of raw packets, sent in order.
+    # Presses are used in rotation.
+    raw_commands:
+      on_off:
+        # press 1: 8 packets (verified by replay)
+        - - "31 30 C6 51 2F B0 C9 06 5F 64 88 7A 0D F6 AB FF"
+          - "31 30 C6 51 2F B5 6D 4E 2F AE 98 0D 54 0F AE 5E"
+          - "31 30 C6 51 2F B0 49 06 5F 64 A8 48 05 39 6B FE"
+          - "31 30 C6 51 2F B4 ED 4E 14 2E A7 83 54 07 77 37"
+          - "31 30 C6 51 2F B1 C9 06 5F 64 98 4A 08 A7 2B FE"
+          - "31 30 C6 51 2F B4 6D 4E 14 2E B6 A3 94 0F 6E 6B"
+          - "31 30 C6 51 2F B1 49 06 5F 64 B8 48 36 3B EB FF"
+          - "31 30 C6 51 2F B5 ED 4E 14 2E 85 C2 D4 0F 4D D5"
+      brighter:
+        # press 1: first 1 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B0 49 06 5F 64 A7 A2 85 7B AB FB"
+        # press 2: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B1 49 06 5F 64 B3 A2 B6 A5 EB FF"
+          - "31 30 C6 51 2F B5 CD 46 14 2E 93 3D 54 0F 7B EF"
+      dimmer:
+        # press 1: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B0 49 06 5F 64 AB AA 8D 06 6B F6"
+          - "31 30 C6 51 2F B0 49 06 5F 64 AB AA 8D 06 6B F5"
+        # press 2: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B1 49 06 5F 64 B4 2A B7 A2 6B FD"
+          - "31 30 C6 51 2F B5 C5 46 14 2E 9E EE D4 0A 5C 4B"
+      cooler:
+        # press 1: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B1 C9 06 5F 64 9A E2 96 3F EB FD"
+          - "31 30 C6 51 2F B5 CD 46 14 2E 93 3D 54 0E B7 D7"
+      warmer:
+        # press 1: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B0 49 06 5F 64 A3 2A 95 27 6B FC"
+          - "31 30 C6 51 2F B4 CD 46 14 2E B1 7C D4 0A 99 B1"
+        # press 2: first 2 unique packets of a press verified by replay
+        - - "31 30 C6 51 2F B5 4D 46 14 2E 82 1D 94 0E FE 95"
+          - "31 30 C6 51 2F B0 C9 06 5F 64 8C EA 8E 93 6B FF"
+
+switch:
+  - platform: template
+    name: "Calibrate Quntis Light"
+    id: quntis_calibrate
+    icon: "mdi:tune"
+    optimistic: false
+    lambda: |-
+      return static_cast<esphome::quntis_light::QuntisLight*>(id(quntis_light_id).get_output())->is_calibrating();
+    turn_on_action:
+      - logger.log: "Calibration of the device started"
+      - lambda: |-
+          static_cast<esphome::quntis_light::QuntisLight*>(id(quntis_light_id).get_output())->calibrate();
+    turn_off_action:
+      - logger.log: "Calibration will stop when complete"
+
+button:
+  - platform: template
+    name: "Quntis Power State Override"
+    icon: "mdi:sync"
+    on_press:
+      - lambda: |-
+          auto *out = static_cast<esphome::quntis_light::QuntisLight*>(id(quntis_light_id).get_output());
+          out->override_power_state(!out->is_on());

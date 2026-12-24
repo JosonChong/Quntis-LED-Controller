@@ -32,6 +32,9 @@ namespace esphome {
             void set_spi_miso_pin(uint8_t pin) { spi_miso_pin_ = pin; }
             void set_device_address(std::vector<uint8_t> addr) { controller_.set_device_address(addr); }
             void set_device_payload(std::vector<uint8_t> payload) { controller_.set_device_payload(payload); }
+            void add_raw_packet(uint8_t cmd, uint8_t burst, std::vector<uint8_t> packet) {
+                controller_.add_raw_packet(cmd, burst, packet);
+            }
             void set_brightness_steps(int steps) { brightness_steps_ = steps; }
             void set_color_temp_steps(int steps) { color_temp_steps_ = steps; }
             void set_min_mireds(float mireds) { min_mireds_ = mireds; }

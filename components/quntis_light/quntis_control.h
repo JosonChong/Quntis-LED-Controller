@@ -29,6 +29,20 @@
 #define QUNTIS_CMD_DOWN 0x8
 #define QUNTIS_CMD_UP 0x0
 
+// Raw replay mode: for remotes whose protocol differs from the PRO+, packets
+// captured with the sniffer are retransmitted byte-for-byte.
+#define RAW_PACKET_REPEAT 3
+#define RAW_PACKET_DELAY_US 1500
+
+enum QuntisRawCommand : uint8_t {
+  RAW_ON_OFF = 0,
+  RAW_BRIGHTER,
+  RAW_DIMMER,
+  RAW_COOLER,
+  RAW_WARMER,
+  RAW_COMMAND_COUNT,
+};
+
 class QuntisControl {
  public:
   QuntisControl();
@@ -37,6 +51,11 @@ class QuntisControl {
   void set_pins(uint8_t ce_pin, uint8_t csn_pin);
   void set_device_address(const std::vector<uint8_t> &addr);
   void set_device_payload(const std::vector<uint8_t> &payload);
+  // Adds one captured packet to burst `burst` of `cmd` (a QuntisRawCommand).
+  // Configuring any raw packet switches the controller to raw replay mode.
+  void add_raw_packet(uint8_t cmd, uint8_t burst, const std::vector<uint8_t> &packet);
+  bool is_raw_mode() const { return _raw_mode; }
+  size_t raw_burst_count(uint8_t cmd) const { return cmd < RAW_COMMAND_COUNT ? _raw[cmd].size() : 0; }
 
   bool begin();
 
@@ -51,7 +70,10 @@ class QuntisControl {
   std::string get_rf_info() const;
 
  private:
+  using RawBurst = std::vector<std::vector<uint8_t>>;
+
   void SendCommand(uint8_t cmd, bool repeat);
+  void SendRaw(QuntisRawCommand cmd);
 
   XN297 *_radio{nullptr};
   uint8_t _ce_pin{1};
@@ -61,4 +83,11 @@ class QuntisControl {
   uint8_t _payload[PAYLOAD_LENGTH] = {0};
 
   uint8_t _index{0};
+
+  // Raw replay mode. Each command can have several captured bursts (one press
+  // each); they are used in rotation so consecutive steps carry different counters.
+  bool _raw_mode{false};
+  uint8_t _raw_max_len{0};
+  std::vector<RawBurst> _raw[RAW_COMMAND_COUNT];
+  size_t _raw_next[RAW_COMMAND_COUNT] = {0};
 };
