@@ -1,0 +1,3 @@
+# Needs Visual Studio Build Tools ("Desktop development with C++") for the linker.
+[toolchain]
+channel = "stable-x86_64-pc-windows-msvc"
