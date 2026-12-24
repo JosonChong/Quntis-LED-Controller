@@ -27,10 +27,24 @@
 #include <RF24.h>
 #include <SPI.h>
 
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+// ESP32-C3 SuperMini: CE=1, CSN=5, SCK=2, MISO=3, MOSI=4
+#define CE_PIN 1
+#define CSN_PIN 5
+#define SCK_PIN 2
+#define MISO_PIN 3
+#define MOSI_PIN 4
+#else
 #define CE_PIN 17
 #define CSN_PIN 5
+#endif
 
 RF24 radio(CE_PIN, CSN_PIN);
+
+// Capture the full 32-byte FIFO so longer payloads (other remote models) are visible.
+// Duplicate detection still compares only the first MATCH_LEN bytes.
+#define CAPTURE_LEN 32
+#define MATCH_LEN 13
 
 // XN297 scramble table (from XN297 protocol reverse engineering)
 static const uint8_t xn297_scramble[] = {
@@ -88,7 +102,7 @@ void decodePacket(const uint8_t* raw, int len) {
 
     Serial.println("────────────────────────────────────");
     Serial.print("  Raw:     ");
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < len; i++) {
         Serial.printf("%02X ", raw[i]);
     }
     Serial.println();
@@ -108,7 +122,7 @@ void decodePacket(const uint8_t* raw, int len) {
 
 void setup() {
     Serial.begin(115200);
-    delay(1000);
+    delay(5000);  // give USB-CDC time to enumerate
 
     Serial.println();
     Serial.println("╔══════════════════════════════════════════╗");
@@ -116,7 +130,12 @@ void setup() {
     Serial.println("╚══════════════════════════════════════════╝");
     Serial.println();
 
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+    SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, CSN_PIN);
+    if (!radio.begin(&SPI, CE_PIN, CSN_PIN)) {  // use the pre-initialised bus
+#else
     if (!radio.begin(CE_PIN, CSN_PIN)) {
+#endif
         Serial.println("[ERROR] NRF24L01 not found! Check wiring.");
         while (1) {
             delay(1000);
@@ -138,7 +157,7 @@ void setup() {
     // the remaining bytes. NRF24L01 expects address LSByte first on SPI,
     // but openReadingPipe handles this.
     radio.setAddressWidth(3);
-    radio.setPayloadSize(13);  // 5 scrambled addr + 6 scrambled data + 2 CRC
+    radio.setPayloadSize(CAPTURE_LEN);  // PRO+: 5 addr + 6 data + 2 CRC; rest is extra
 
     // The XN297 preamble after NRF24's 0x55 absorption:
     // Over the air: ...0x71 0x0F 0x55 [address bytes...]
@@ -168,13 +187,20 @@ void setup() {
 }
 
 // Duplicate detection state
-uint8_t lastBuf[13] = {0};
+uint8_t lastBuf[CAPTURE_LEN] = {0};
 unsigned long lastTime = 0;
 bool haveLast = false;
 int totalPackets = 0;
 int confirmedPackets = 0;
 int crcValidPackets = 0;
 unsigned long lastStatusTime = 0;
+
+// 'a' toggles log-all mode: once an address is confirmed by a duplicate, every
+// packet starting with the same 5 raw bytes is printed with a timestamp
+// (useful when duplicates are rarely caught, e.g. to map each button).
+bool logAll = false;
+bool havePrefix = false;
+uint8_t lockedPrefix[5] = {0};
 
 void loop() {
     if (Serial.available()) {
@@ -186,6 +212,9 @@ void loop() {
             crcValidPackets = 0;
             haveLast = false;
             memset(lastBuf, 0, sizeof(lastBuf));
+        } else if (c == 'a' || c == 'A') {
+            logAll = !logAll;
+            Serial.printf("\n[Sniffer] Log-all mode %s\n", logAll ? "ON" : "OFF");
         }
     }
 
@@ -196,18 +225,25 @@ void loop() {
     }
 
     if (radio.available()) {
-        uint8_t buf[13];
-        radio.read(buf, 13);
+        uint8_t buf[CAPTURE_LEN];
+        radio.read(buf, CAPTURE_LEN);
         totalPackets++;
 
         unsigned long now = millis();
+
+        if (logAll && havePrefix && memcmp(buf, lockedPrefix, 5) == 0) {
+            Serial.printf("[RX t=%lu] ", now);
+            for (int i = 0; i < CAPTURE_LEN; i++) Serial.printf("%02X ", buf[i]);
+            Serial.println();
+            return;
+        }
 
         // Duplicate detection: Quntis sends 6 identical packets within ~30ms
         // A real packet will have at least 2 copies arriving within 100ms
         if (haveLast && (now - lastTime) < 100) {
             // Compare all 13 bytes for exact match
             bool match = true;
-            for (int i = 0; i < 13; i++) {
+            for (int i = 0; i < MATCH_LEN; i++) {
                 if (buf[i] != lastBuf[i]) {
                     match = false;
                     break;
@@ -218,21 +254,25 @@ void loop() {
                 confirmedPackets++;
                 Serial.printf("\nDuplicate packet detected (%lums apart)!\n", now - lastTime);
 
-                decodePacket(buf, 13);
+                decodePacket(buf, CAPTURE_LEN);
+                if (!havePrefix) {
+                    memcpy(lockedPrefix, buf, 5);
+                    havePrefix = true;
+                }
 
                 // Skip remaining duplicates from printing
                 haveLast = false;
                 delay(200);
                 while (radio.available()) {
-                    uint8_t discard[13];
-                    radio.read(discard, 13);
+                    uint8_t discard[CAPTURE_LEN];
+                    radio.read(discard, CAPTURE_LEN);
                 }
                 return;
             }
         }
 
         // Save for next comparison
-        memcpy(lastBuf, buf, 13);
+        memcpy(lastBuf, buf, CAPTURE_LEN);
         lastTime = now;
         haveLast = true;
     }
